@@ -407,8 +407,16 @@ async function fetchAsDataUrl(url) {
 let ignoredWordsQueue = Promise.resolve();
 function updateIgnoredWords(msg) {
   const task = ignoredWordsQueue.then(async () => {
-    const { ignoredWords } = await chrome.storage.sync.get({ ignoredWords: [] });
-    let next = VK7TV.cleanIgnoredWords(ignoredWords);
+    if (msg.scope !== undefined && msg.scope !== 'exact' && msg.scope !== 'name') {
+      throw new Error('Неизвестный режим стоп-листа');
+    }
+    const stored = await chrome.storage.sync.get({ ignoredWords: [], ignoredEmoteNames: [] });
+    const current = {
+      ignoredWords: VK7TV.cleanIgnoredWords(stored.ignoredWords),
+      ignoredEmoteNames: VK7TV.cleanIgnoredWords(stored.ignoredEmoteNames),
+    };
+    const key = msg.scope === 'name' ? 'ignoredEmoteNames' : 'ignoredWords';
+    let next = current[key];
     if (msg.action === 'merge') {
       next = VK7TV.cleanIgnoredWords([...next, ...VK7TV.cleanIgnoredWords(msg.words)]);
     } else {
@@ -419,14 +427,14 @@ function updateIgnoredWords(msg) {
       else throw new Error('Неизвестное действие стоп-листа');
     }
     try {
-      await chrome.storage.sync.set({ ignoredWords: next });
+      await chrome.storage.sync.set({ [key]: next });
     } catch (e) {
       if (/QUOTA_BYTES|quota exceeded/i.test(String(e?.message || e))) {
         throw new Error('Стоп-лист не поместился в хранилище браузера — удали часть слов');
       }
       throw e;
     }
-    return { ok: true, ignoredWords: next };
+    return { ok: true, ...current, [key]: next };
   });
   ignoredWordsQueue = task.catch(() => {});
   return task;

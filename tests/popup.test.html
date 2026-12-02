@@ -163,6 +163,9 @@
       T.check('неверный ввод объяснён', document.getElementById('ignoredWordStatus').classList.contains('error'), 'error');
       wordInput.value = '  '; addWord.click();
       T.eq('пустой ввод не сохранён', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.length, 1);
+      await chrome.storage.sync.set({ignoredEmoteNames:['count']});
+      T.check('общие правила отмечены в списке', document.querySelector('#ignoredWordList').textContent.includes('count — все постфиксы'), document.querySelector('#ignoredWordList').textContent);
+      T.eq('удаление показано крестиком', document.querySelector('#ignoredWordList button').textContent, '✕');
 
       let exported;
       const originalURL = URL.createObjectURL;
@@ -172,6 +175,7 @@
       document.getElementById('exportSettings').click();
       await T.waitFor('резервная копия создана', () => exported);
       T.eq('стоп-лист в экспорте', (JSON.parse(await exported.text())).ignoredWords.join(','), '1000');
+      T.eq('общие правила в экспорте', (JSON.parse(await exported.text())).ignoredEmoteNames.join(','), 'count');
       URL.createObjectURL = originalURL;
       HTMLAnchorElement.prototype.click = originalClick;
       const importBackup = async data => {
@@ -184,15 +188,22 @@
         input.dispatchEvent(new Event('change'));
         await T.waitFor('импорт завершён', () => status.textContent.includes('7tv.io'));
       };
-      await importBackup({ignoredWords:['1000','Test']});
+      await importBackup({ignoredWords:['1000','Test'], ignoredEmoteNames:['count','wide']});
       T.eq('импорт объединяет стоп-лист', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), '1000,Test');
+      T.eq('импорт объединяет общие правила', (await chrome.storage.sync.get('ignoredEmoteNames')).ignoredEmoteNames.join(','), 'count,wide');
       await importBackup({});
       T.eq('старая копия сохраняет стоп-лист', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), '1000,Test');
+      T.eq('старая копия сохраняет общие правила', (await chrome.storage.sync.get('ignoredEmoteNames')).ignoredEmoteNames.join(','), 'count,wide');
       document.querySelector('#ignoredWordList button').click();
       await T.waitFor('удаление из настроек', () => !document.querySelector('#ignoredWordList').textContent.includes('1000'));
       T.eq('удаление сохранено', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), 'Test');
       await chrome.storage.sync.set({ignoredWords:['another']});
       T.eq('настройки видят другую вкладку', document.querySelector('#ignoredWordList li span').textContent, 'another');
+      const familyRemove = [...document.querySelectorAll('#ignoredWordList li')].find(li=>li.textContent.includes('count — все постфиксы')).querySelector('button');
+      familyRemove.click();
+      await T.waitFor('крестик удаляет общее правило', () => !document.querySelector('#ignoredWordList').textContent.includes('count — все постфиксы'));
+      T.eq('удалено только выбранное общее правило', (await chrome.storage.sync.get('ignoredEmoteNames')).ignoredEmoteNames.join(','), 'wide');
+      T.eq('точное правило сохранилось', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), 'another');
 
       T.report();
     });

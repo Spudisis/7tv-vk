@@ -14,12 +14,18 @@
   font: 14px/1.4 sans-serif;
   overflow-wrap: anywhere;
 }
+.vk7tv-word-menu {
+  padding: 3px;
+  border-radius: 6px;
+  font-size: 13px;
+}
 .vk7tv-word-menu button {
   display: block;
   width: 100%;
-  padding: 8px 12px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 4px;
+  outline: none;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -28,8 +34,7 @@
   overflow-wrap: anywhere;
 }
 .vk7tv-word-menu button:hover, .vk7tv-word-menu button:focus-visible {
-  background: #3a3e45;
-  outline: 2px solid #80b5ff;
+  background: #2c2e36;
 }
 .vk7tv-word-menu button:disabled { opacity: .6; cursor: wait; }
 .vk7tv-word-notice { bottom: 16px; left: 16px; padding: 10px 14px; }

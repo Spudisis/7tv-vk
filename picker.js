@@ -186,7 +186,7 @@
   // чат и попап, и расходиться им нельзя.
   async function loadGroups() {
     const { settings, groups: loaded, missing } = await VK7TV.load();
-    pickerIgnoredWords = new Set(settings.ignoredWords);
+    setPickerIgnoredWords(settings.ignoredWords, settings.ignoredEmoteNames);
     groups = loaded;
     missingSets = missing;
     // избранное хранит только имена — сам эмоут берём из этого индекса,
@@ -206,6 +206,30 @@
   // у своего — id эмоута на 7TV, по которому его узнаёт чужое расширение.
   const fullName = VK7TV.fullName;
   let pickerIgnoredWords = new Set();
+  let pickerIgnoredNames = new Set();
+
+  function markIgnoredCell(cell) {
+    const name = cell.dataset.name;
+    const ignored = VK7TV.isIgnored(pickerIgnoredWords, name, pickerIgnoredNames);
+    const title = ignored ? `${name} — В стоп-листе — вставится текст` : name;
+    cell.querySelector('img').title = title;
+    if (ignored) {
+      cell.dataset.ignored = 'true';
+      cell.setAttribute('aria-label', title);
+    } else {
+      delete cell.dataset.ignored;
+      cell.removeAttribute('aria-label');
+    }
+  }
+
+  function setPickerIgnoredWords(words, names) {
+    pickerIgnoredWords = new Set(VK7TV.cleanIgnoredWords(words));
+    pickerIgnoredNames = new Set(VK7TV.cleanIgnoredWords(names));
+    if (!picker) return;
+    for (const cell of picker.querySelectorAll('.vk7tv-picker-cell:not(.vk7tv-doc-cell)')) {
+      markIgnoredCell(cell);
+    }
+  }
 
   function setFavorites(list) {
     favorites = Array.isArray(list) ? list : [];
@@ -996,12 +1020,6 @@
     if (em.r) img.style.aspectRatio = String(VK7TV.displayRatio(em));
     else img.style.minWidth = CELL_PX + 'px';
     img.alt = name;
-    img.title = VK7TV.isIgnored(pickerIgnoredWords, name)
-      ? `${name} — В стоп-листе — вставится текст` : name;
-    if (VK7TV.isIgnored(pickerIgnoredWords, name)) {
-      cell.dataset.ignored = 'true';
-      cell.setAttribute('aria-label', img.title);
-    }
     img.loading = 'lazy';
     img.decoding = 'async';
     img.draggable = false;
@@ -1013,6 +1031,7 @@
     setStar(star, favSet.has(name));
 
     cell.append(img, star);
+    markIgnoredCell(cell);
     return cell;
   }
 
@@ -3596,13 +3615,21 @@
     }
     // позиция и размер — наши же записи, сетку из-за них не перерисовываем
     if (area === 'local' && !changes.setEmotes && !changes.globalEmotes) return;
-    // избранное меняется часто (в том числе в соседней вкладке) — тысячу
-    // картинок из-за него не пересобираем, хватает полосы и звёздочек
+    // Стоп-лист меняет только подсказки: сохраняем карточки и прокрутку.
+    if (area === 'sync' && (changes.ignoredWords || changes.ignoredEmoteNames)) {
+      setPickerIgnoredWords(
+        changes.ignoredWords ? changes.ignoredWords.newValue : [...pickerIgnoredWords],
+        changes.ignoredEmoteNames ? changes.ignoredEmoteNames.newValue : [...pickerIgnoredNames]
+      );
+    }
+    // Избранному и стоп-листу не нужна пересборка всей сетки.
     const keys = Object.keys(changes);
-    if (area === 'sync' && keys.length === 1 && keys[0] === 'favorites') {
-      setFavorites(changes.favorites.newValue || []);
-      renderStrip();
-      syncStars(); // из соседней вкладки могло измениться несколько имён сразу
+    if (area === 'sync' && keys.every((key) => ['favorites', 'ignoredWords', 'ignoredEmoteNames'].includes(key))) {
+      if (changes.favorites) {
+        setFavorites(changes.favorites.newValue || []);
+        renderStrip();
+        syncStars(); // из соседней вкладки могло измениться несколько имён сразу
+      }
       return;
     }
     clearTimeout(reloadTimer);

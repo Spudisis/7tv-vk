@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="../picker.css">
 <body>
 <div class="im-mess-stack"><div class="MessageText" id="message">1000 1000_streamer Test test 10000</div></div>
-<div class="im-mess-stack"><div class="MessageText" id="remote">blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV blocked_streamer</div></div>
+<div class="im-mess-stack"><div class="MessageText" id="remote"></div></div>
 <div contenteditable="true" id="editor"></div>
 <script src="harness.js"></script>
 <script>
@@ -14,10 +14,11 @@ let messageHandler;
 let failSave = false;
 const requests = [];
 T.install({
-  sync: { useGlobal: false, everywhere: true, sets: [{id:'s', slug:'streamer'}], widget: true },
+  sync: { useGlobal: false, everywhere: true, sets: [{id:'s', slug:'streamer'}, {id:'bulk', slug:'many'}], widget: true },
   local: { setEmotes: { s: {
-    '1000': {u:T.png(32,32)}, Test:{u:T.png(32,32)}, test:{u:T.png(32,32)}
-  } } },
+    '1000': {u:T.png(32,32)}, Test:{u:T.png(32,32)}, test:{u:T.png(32,32)},
+    count:{u:T.png(32,32)}, counter:{u:T.png(32,32)}, under_score:{u:T.png(32,32)}
+  }, bulk: {count:{u:T.png(32,32)}, ...Object.fromEntries(Array.from({length:250}, (_,i) => ['bulk'+i, {u:T.png(32,32)}]))} } },
   respond: (msg) => {
     requests.push(msg);
     if (msg.type === 'update-ignored-words') return new Promise(resolve => messageHandler(msg, {}, resolve));
@@ -31,8 +32,8 @@ window.importScripts = () => {}; // emotes.js подключён ниже как
 const realSet = chrome.storage.sync.set;
 chrome.storage.sync.set = (value) => failSave && value.ignoredWords
   ? Promise.reject(new Error(typeof failSave === 'string' ? failSave : 'Ошибка сохранения')) : realSet(value);
-const update = (action, word, words) => new Promise(resolve =>
-  chrome.runtime.sendMessage({type:'update-ignored-words', action, word, words}, resolve));
+const update = (action, word, words, scope) => new Promise(resolve =>
+  chrome.runtime.sendMessage({type:'update-ignored-words', action, word, words, scope}, resolve));
 </script>
 <script src="../emotes.js"></script>
 <script src="../background.js"></script>
@@ -43,13 +44,14 @@ const update = (action, word, words) => new Promise(resolve =>
 const imgs = () => [...document.querySelectorAll('#message img.vk7tv-emote')].map(i=>i.alt);
 const img = name => [...document.querySelectorAll('#message img.vk7tv-emote')].find(i=>i.alt===name);
 const menu = () => document.querySelector('.vk7tv-word-menu');
-const openMenu = name => img(name).dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,clientX:innerWidth-1,clientY:innerHeight-1}));
+const openMenu = name => [...document.querySelectorAll('img.vk7tv-emote')].find(i=>i.alt===name).dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,clientX:innerWidth-1,clientY:innerHeight-1}));
 T.run(async () => {
   await T.waitFor('исходные замены', () => imgs().length === 4);
   T.eq('нормализация битого списка', VK7TV.cleanIgnoredWords(null).length, 0);
   T.eq('нормализация и регистр', JSON.stringify(VK7TV.cleanIgnoredWords([' 1000 ', '', null, 'a b', '1000', 'Test', 'test'])), '["1000","Test","test"]');
   openMenu('1000');
-  T.eq('действие содержит исходное слово', menu().textContent, 'Не заменять «1000»');
+  T.eq('точное действие содержит исходное слово', menu().querySelector('[data-scope="exact"]').textContent, 'Игнорировать 1000');
+  T.eq('действие для всех постфиксов понятно без постфикса', menu().querySelector('[data-scope="name"]').textContent, 'Игнорировать 1000 и все постфиксы');
   T.eq('кнопка получает фокус', document.activeElement, menu().querySelector('button'));
   const bounds = menu().getBoundingClientRect();
   T.check('меню в пределах окна', bounds.right <= innerWidth && bounds.bottom <= innerHeight, bounds.toJSON());
@@ -105,6 +107,7 @@ T.run(async () => {
   saved = (await chrome.storage.sync.get('ignoredWords')).ignoredWords;
   T.eq('импорт объединяет без дублей', saved.join(','), 'test,one,two,afterFailure,merged');
   await update('merge',null,['blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV','blocked_streamer','1000_streamer']);
+  document.querySelector('#remote').textContent = 'blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV blocked_streamer';
   await T.waitFor('блокировка неизвестного кода', () => !document.querySelector('#remote img'));
   const before = requests.length;
   const unknown = document.createElement('div'); unknown.className='MessageText';
@@ -119,6 +122,66 @@ T.run(async () => {
   document.querySelector('#editor').focus();
   cell.click();
   await T.waitFor('пикер вставляет заблокированный код', () => document.querySelector('#editor').textContent.includes('1000_streamer'));
+  await T.waitFor('большой набор отрисован', () => document.querySelector('[data-name="bulk249_many"]'));
+  const body = document.querySelector('.vk7tv-picker-body');
+  body.scrollTop = body.scrollHeight - body.clientHeight - 20;
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const top = body.scrollTop;
+  T.check('в тесте есть прокрутка', top > 0, top);
+  const originalSection = body.firstElementChild;
+  const countCell = document.querySelector('[data-name="count_streamer"]');
+  const family = document.createElement('div'); family.className = 'MessageText';
+  family.textContent = 'count count_streamer count_many counter under_score_streamer';
+  document.querySelector('.im-mess-stack').appendChild(family);
+  const familyImgs = () => [...family.querySelectorAll('img.vk7tv-emote')].map(i=>i.alt);
+  await T.waitFor('варианты имени заменяются', () => familyImgs().length === 5);
+  openMenu('count_streamer');
+  T.eq('два режима для полного кода', [...menu().querySelectorAll('button')].map(b=>b.textContent).join('|'), 'Игнорировать count_streamer|Игнорировать count');
+  menu().querySelector('[data-scope="exact"]').click();
+  await T.waitFor('точный код заблокирован', () => !familyImgs().includes('count_streamer'));
+  await new Promise(r=>setTimeout(r,300));
+  T.check('точное правило оставляет другие варианты', familyImgs().includes('count') && familyImgs().includes('count_many'), familyImgs());
+  T.eq('прокрутка после точной блокировки сохранена', body.scrollTop, top);
+  T.eq('секции не пересозданы', body.firstElementChild, originalSection);
+  T.check('подсказка обновлена на существующей карточке', countCell.isConnected && countCell.dataset.ignored === 'true', countCell.dataset.ignored);
+  await update('remove','count_streamer');
+  await T.waitFor('точное правило снято', () => familyImgs().includes('count_streamer'));
+  T.check('пометка снята с той же карточки', countCell.isConnected && !countCell.dataset.ignored, countCell.title);
+  openMenu('count_streamer');
+  menu().querySelector('button').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+  T.eq('стрелка выбирает второе действие', document.activeElement.dataset.scope, 'name');
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await T.waitFor('все постфиксы заблокированы', () => !familyImgs().some(n=>n === 'count' || n.startsWith('count_')));
+  await new Promise(r=>setTimeout(r,300));
+  T.check('другое имя с тем же началом работает', familyImgs().includes('counter'), familyImgs());
+  T.check('автозаполнение исключает все варианты', !indexNames().some(n=>n === 'count' || n.startsWith('count_')), indexNames());
+  T.eq('прокрутка после общего игнора сохранена', body.scrollTop, top);
+  T.eq('карточка после общего игнора та же', document.querySelector('[data-name="count_streamer"]'), countCell);
+  T.eq('общее правило хранится отдельно', (await chrome.storage.sync.get('ignoredEmoteNames')).ignoredEmoteNames.join(','), 'count');
+  const probeCount = requests.filter(r=>['probe-set','emote-info'].includes(r.type)).length;
+  const blockedUnknown = document.createElement('div'); blockedUnknown.className = 'MessageText';
+  blockedUnknown.textContent = 'count_unknown count_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  document.querySelector('.im-mess-stack').appendChild(blockedUnknown);
+  await new Promise(r=>setTimeout(r,150));
+  T.eq('новые постфиксы не запрашивают API', requests.filter(r=>['probe-set','emote-info'].includes(r.type)).length, probeCount);
+  blockedUnknown.remove();
+  openMenu('under_score_streamer');
+  T.eq('имя с подчёркиванием сохраняется целиком', menu().querySelector('[data-scope="name"]').textContent, 'Игнорировать under_score');
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  await update('remove','count',null,'name');
+  await T.waitFor('удаление общего правила возвращает все варианты', () => familyImgs().length === 5);
+  T.eq('удаление правила сохраняет прокрутку', body.scrollTop, top);
+  T.check('подсказка после общего правила снята', !countCell.dataset.ignored, countCell.dataset.ignored);
+  const search = document.querySelector('.vk7tv-picker-search');
+  search.value = 'count'; search.dispatchEvent(new Event('input'));
+  await T.waitFor('поиск применён', () => !document.querySelector('[data-name="bulk249_many"]'));
+  const filteredCell = document.querySelector('[data-name="count_streamer"]');
+  await chrome.storage.sync.set({ignoredEmoteNames:['count'], favorites:['count_streamer']});
+  await new Promise(r=>setTimeout(r,300));
+  T.eq('совместное обновление сохраняет поиск', search.value, 'count');
+  T.eq('совместное обновление сохраняет карточку', document.querySelector('.vk7tv-picker-body [data-name="count_streamer"]'), filteredCell);
+  document.querySelector('.vk7tv-strip-tab[data-tab="fav"]').click();
+  T.check('избранное получает общую пометку', document.querySelector('.vk7tv-picker-fav [data-name="count_streamer"]')?.dataset.ignored === 'true', 'пометка');
   const spoiler = document.createElement('div'); spoiler.className = 'MessageText';
   spoiler.textContent = '[spoiler]1000[/spoiler]';
   document.querySelector('.im-mess-stack').appendChild(spoiler);

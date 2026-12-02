@@ -86,7 +86,7 @@ async function render() {
   $('#suggestOn').checked = sync.suggest;
   $('#autocompleteOn').checked = sync.autocomplete;
   $('#everywhere').checked = sync.everywhere;
-  renderIgnoredWords(sync.ignoredWords);
+  renderIgnoredWords(sync.ignoredWords, sync.ignoredEmoteNames);
   $('#globalCount').textContent = `(${Object.keys(DEFAULT_EMOTES).length})`;
 
   const setList = $('#setList');
@@ -544,31 +544,42 @@ $('#refreshSets').addEventListener('click', async () => {
 });
 
 // --- стоп-лист слов ---
-function renderIgnoredWords(words) {
+let ignoredWordState = [];
+let ignoredNameState = [];
+function renderIgnoredWords(words, names = ignoredNameState) {
+  ignoredWordState = VK7TV.cleanIgnoredWords(words);
+  ignoredNameState = VK7TV.cleanIgnoredWords(names);
+  const entries = [
+    ...ignoredWordState.map((word) => [word, 'exact']),
+    ...ignoredNameState.map((word) => [word, 'name']),
+  ];
   const list = $('#ignoredWordList');
   list.replaceChildren();
-  if (!words.length) {
+  if (!entries.length) {
     const empty = document.createElement('li');
     empty.className = 'muted';
     empty.textContent = 'Стоп-лист пуст';
     list.appendChild(empty);
   }
-  for (const word of words) {
+  for (const [word, scope] of entries) {
     const li = document.createElement('li');
     const label = document.createElement('span');
-    label.textContent = word;
+    label.className = 'name';
+    label.textContent = scope === 'name' ? `${word} — все постфиксы` : word;
+    label.title = label.textContent;
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'ghost';
-    remove.textContent = 'Удалить';
-    remove.setAttribute('aria-label', `Удалить «${word}» из стоп-листа`);
-    remove.addEventListener('click', () => saveIgnoredWord('remove', word, remove));
+    remove.className = 'del';
+    remove.textContent = '✕';
+    remove.title = scope === 'name' ? 'Удалить правило для имени и всех постфиксов' : 'Удалить слово из стоп-листа';
+    remove.setAttribute('aria-label', `Удалить «${word}»${scope === 'name' ? ' и все постфиксы' : ''} из стоп-листа`);
+    remove.addEventListener('click', () => saveIgnoredWord('remove', word, remove, scope));
     li.append(label, remove);
     list.appendChild(li);
   }
 }
 
-async function saveIgnoredWord(action, word, button) {
+async function saveIgnoredWord(action, word, button, scope = 'exact') {
   const status = $('#ignoredWordStatus');
   status.classList.remove('error');
   if (!word.trim() || /\s/u.test(word.trim())) {
@@ -578,10 +589,10 @@ async function saveIgnoredWord(action, word, button) {
   }
   button.disabled = true;
   try {
-    const resp = await sendMessage({ type: 'update-ignored-words', action, word });
+    const resp = await sendMessage({ type: 'update-ignored-words', action, word, scope });
     if (!resp?.ok) throw new Error(resp?.error || 'Не удалось сохранить стоп-лист');
-    renderIgnoredWords(resp.ignoredWords);
-    status.textContent = action === 'add' ? 'Слово в стоп-листе' : 'Замена слова снова разрешена';
+    renderIgnoredWords(resp.ignoredWords, resp.ignoredEmoteNames);
+    status.textContent = action === 'add' ? 'Слово в стоп-листе' : 'Правило удалено из стоп-листа';
     if (action === 'add') $('#ignoredWordInput').value = '';
   } catch (e) {
     status.classList.add('error');
@@ -599,8 +610,11 @@ $('#ignoredWordInput').addEventListener('keydown', (e) => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'sync' && changes.ignoredWords) {
-    renderIgnoredWords(VK7TV.cleanIgnoredWords(changes.ignoredWords.newValue));
+  if (area === 'sync' && (changes.ignoredWords || changes.ignoredEmoteNames)) {
+    renderIgnoredWords(
+      changes.ignoredWords ? changes.ignoredWords.newValue : ignoredWordState,
+      changes.ignoredEmoteNames ? changes.ignoredEmoteNames.newValue : ignoredNameState
+    );
   }
 });
 
@@ -619,6 +633,7 @@ const BACKUP_DEFAULTS = {
   customEmotes: {},
   favorites: [],
   ignoredWords: [],
+  ignoredEmoteNames: [],
 };
 
 $('#exportSettings').addEventListener('click', async () => {
@@ -635,7 +650,7 @@ $('#exportSettings').addEventListener('click', async () => {
   $('#backupStatus').classList.remove('error');
   $('#backupStatus').textContent =
     `Сохранено: наборов ${sync.sets.length}, своих эмоутов ${Object.keys(sync.customEmotes).length}` +
-    `, избранных ${sync.favorites.length}, слов в стоп-листе ${VK7TV.cleanIgnoredWords(sync.ignoredWords).length}`;
+    `, избранных ${sync.favorites.length}, правил стоп-листа ${VK7TV.cleanIgnoredWords(sync.ignoredWords).length + VK7TV.cleanIgnoredWords(sync.ignoredEmoteNames).length}`;
 });
 
 $('#importSettings').addEventListener('click', () => $('#importFile').click());
@@ -662,6 +677,10 @@ $('#importFile').addEventListener('change', async (e) => {
     const favorites = Array.isArray(data.favorites) ? data.favorites : [];
     if ('ignoredWords' in data) {
       const resp = await sendMessage({ type: 'update-ignored-words', action: 'merge', words: data.ignoredWords });
+      if (!resp?.ok) throw new Error(resp?.error || 'Не удалось восстановить стоп-лист');
+    }
+    if ('ignoredEmoteNames' in data) {
+      const resp = await sendMessage({ type: 'update-ignored-words', action: 'merge', scope: 'name', words: data.ignoredEmoteNames });
       if (!resp?.ok) throw new Error(resp?.error || 'Не удалось восстановить стоп-лист');
     }
     await chrome.storage.sync.set({

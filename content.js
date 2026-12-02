@@ -11,6 +11,7 @@
   let everywhere = false; // по умолчанию только в переписке; тогл включает везде
   let emoteMap = new Map(); // имя -> URL картинки
   let ignoredWords = new Set();
+  let ignoredEmoteNames = new Set();
   let testRegex = null; // быстрый префильтр текстовых узлов
   let stateSig = ''; // подпись набора эмоутов и настроек
 
@@ -138,6 +139,7 @@
     everywhere = settings.everywhere;
     emoteMap = VK7TV.flatten(groups);
     ignoredWords = new Set(settings.ignoredWords);
+    ignoredEmoteNames = new Set(settings.ignoredEmoteNames);
 
     // Префильтр строим по голым именам: имя с постфиксом содержит голое
     // как подстроку, поэтому такой текст регексп поймает и без него. Голое
@@ -165,8 +167,8 @@
     // короткое, вставляем то, что доедет до собеседника.
     acIndex = new Map();
     for (const [n, v] of emoteMap) {
-      if (VK7TV.isIgnored(ignoredWords, n) ||
-          VK7TV.isIgnored(ignoredWords, v.id ? `${n}_${v.id}` : n)) continue;
+      if (VK7TV.isIgnored(ignoredWords, n, ignoredEmoteNames) ||
+          VK7TV.isIgnored(ignoredWords, v.id ? `${n}_${v.id}` : n, ignoredEmoteNames)) continue;
       const l = n.toLowerCase();
       const entry = {
         l,
@@ -192,6 +194,7 @@
       everywhere,
       settings.useGlobal,
       JSON.stringify([...ignoredWords].sort()),
+      JSON.stringify([...ignoredEmoteNames].sort()),
       emoteMap.size,
       settings.sets.map((s) => `${s.id}:${s.count}`).join(','),
     ].join('|');
@@ -363,11 +366,30 @@
     menu.className = 'vk7tv-word-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', 'Стоп-лист слов');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.setAttribute('role', 'menuitem');
-    button.textContent = `Не заменять «${name}»`;
-    menu.appendChild(button);
+    // У имён могут быть свои подчёркивания: берём голое имя из карты,
+    // а для чужого своего эмоута — из кода с id, не разрезая по первому «_».
+    const bare = emoteMap.get(name)?.a || EMOTE_ID_RE.exec(name)?.[1] || name;
+    for (const [scope, word] of [['exact', name], ['name', bare]]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.dataset.scope = scope;
+      button.textContent = `Игнорировать ${word}${scope === 'name' && bare === name ? ' и все постфиксы' : ''}`;
+      button.title = scope === 'name' ? 'Само имя и все коды с постфиксами' : 'Только этот точный код';
+      button.addEventListener('click', () => {
+        for (const item of menu.querySelectorAll('button')) item.disabled = true;
+        ask({ type: 'update-ignored-words', action: 'add', word, scope }, (resp) => {
+          if (!resp?.ok) {
+            for (const item of menu.querySelectorAll('button')) item.disabled = false;
+            notifyWord(resp?.error || 'Не удалось сохранить стоп-лист. Попробуй ещё раз');
+            return;
+          }
+          if (wordMenu === menu) closeWordMenu(true);
+          notifyWord(scope === 'name' ? `«${word}» и все постфиксы добавлены в стоп-лист` : `«${word}» добавлено в стоп-лист`);
+        });
+      });
+      menu.appendChild(button);
+    }
     wordMenu = menu;
     document.body.appendChild(menu);
     const rect = img.getBoundingClientRect();
@@ -378,19 +400,7 @@
     for (const type of ['pointerdown', 'mousedown', 'click']) {
       menu.addEventListener(type, (event) => event.stopPropagation());
     }
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      ask({ type: 'update-ignored-words', action: 'add', word: name }, (resp) => {
-        if (!resp?.ok) {
-          button.disabled = false;
-          notifyWord(resp?.error || 'Не удалось сохранить стоп-лист. Попробуй ещё раз');
-          return;
-        }
-        if (wordMenu === menu) closeWordMenu(true);
-        notifyWord(`«${name}» добавлено в стоп-лист`);
-      });
-    });
-    button.focus({ preventScroll: true });
+    menu.querySelector('button').focus({ preventScroll: true });
   }, true);
   document.addEventListener('pointerdown', (e) => {
     if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
@@ -407,12 +417,16 @@
       closeWordMenu(true);
     } else if ((e.key === 'Enter' || e.key === ' ') && wordMenu.contains(e.target)) {
       e.preventDefault();
-      wordMenu.querySelector('button').click();
+      e.target.closest('button')?.click();
     } else if (e.key === 'Tab') closeWordMenu();
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
-      wordMenu.querySelector('button').focus();
+      const buttons = [...wordMenu.querySelectorAll('button')];
+      const current = buttons.indexOf(document.activeElement);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1
+        : (current + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next].focus({ preventScroll: true });
     }
   }, true);
   document.addEventListener('keyup', (e) => {
@@ -1000,7 +1014,7 @@
       }
       const end = i;
       const word = text.slice(start, end);
-      if (VK7TV.isIgnored(ignoredWords, word)) {
+      if (VK7TV.isIgnored(ignoredWords, word, ignoredEmoteNames)) {
         lastStack = null;
         continue;
       }
@@ -1283,7 +1297,7 @@
   // вкладки) — из-за них страницу перебирать незачем.
   const RENDER_KEYS = new Set([
     'enabled', 'useGlobal', 'suggest', 'everywhere', 'autocomplete',
-    'sets', 'customEmotes', 'setEmotes', 'globalEmotes', 'ignoredWords',
+    'sets', 'customEmotes', 'setEmotes', 'globalEmotes', 'ignoredWords', 'ignoredEmoteNames',
   ]);
 
   chrome.storage.onChanged.addListener((changes) => {

@@ -4,9 +4,8 @@
   padding: 0;
 }
 
-#ignoredWordList li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-#ignoredWordList li span { overflow-wrap: anywhere; min-width: 0; }
-#ignoredWordList button { flex-shrink: 0; width: auto; margin-top: 0; }
+#ignoredWordStatus { min-height: 0; margin-bottom: 2px; }
+#ignoredWordStatus:empty { display: none; }
 
 body {
   width: 340px;

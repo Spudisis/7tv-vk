@@ -38,7 +38,14 @@ const VK7TV = (() => {
       .map((w) => w.trim())
       .filter((w) => w && !/\s/u.test(w))
   )];
-  const isIgnored = (words, name) => words.has(name);
+  function isIgnored(words, name, names) {
+    if (words.has(name) || names?.has(name)) return true;
+    // Проверяем только границы постфиксов, поэтому count не блокирует counter.
+    for (let at = name.indexOf('_'); names && at !== -1; at = name.indexOf('_', at + 1)) {
+      if (names.has(name.slice(0, at))) return true;
+    }
+    return false;
+  }
 
   // Полное имя эмоута: у своего — с id эмоута на 7TV, по нему свой эмоут
   // узнаёт чужое расширение; у эмоута набора — с постфиксом набора, чтобы
@@ -64,6 +71,7 @@ const VK7TV = (() => {
     customEmotes: {},
     favorites: [],
     ignoredWords: [],
+    ignoredEmoteNames: [],
   };
 
   /**
@@ -77,6 +85,7 @@ const VK7TV = (() => {
     const local = await chrome.storage.local.get({ setEmotes: {}, globalEmotes: null });
     settings.sets = cleanSets(settings.sets);
     settings.ignoredWords = cleanIgnoredWords(settings.ignoredWords);
+    settings.ignoredEmoteNames = cleanIgnoredWords(settings.ignoredEmoteNames);
 
     const groups = [];
     const custom = cleanEmotes(settings.customEmotes);
