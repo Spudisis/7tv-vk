@@ -330,6 +330,7 @@
   }
 
   let wordMenu = null;
+  let wordMenuTarget = null;
   let wordNotice = null;
   let wordNoticeTimer = null;
   let menuFocus = null;
@@ -357,6 +358,7 @@
   function closeWordMenu(restoreFocus = false) {
     wordMenu?.remove();
     wordMenu = null;
+    wordMenuTarget = null;
     if (restoreFocus && menuFocus?.isConnected) menuFocus.focus({ preventScroll: true });
     menuFocus = null;
   }
@@ -381,7 +383,12 @@
     }
     e.preventDefault();
     e.stopPropagation();
+    if (wordMenu && wordMenuTarget === img) {
+      closeWordMenu(true);
+      return;
+    }
     closeWordMenu();
+    wordMenuTarget = img;
     menuFocus = document.activeElement;
     const name = img.alt;
     const menu = document.createElement('div');
@@ -428,6 +435,8 @@
     (menu.querySelector('button:not(:disabled)') || menu).focus({ preventScroll: true });
   }, true);
   document.addEventListener('pointerdown', (e) => {
+    // Сохраняем меню до contextmenu: там повторный ПКМ закроет его.
+    if (e.button === 2 && e.target === wordMenuTarget) return;
     if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
   }, true);
   document.addEventListener('click', (e) => {

@@ -58,6 +58,16 @@ T.run(async () => {
   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   T.eq('Escape закрывает меню', menu(), null);
   openMenu('1000');
+  img('1000').dispatchEvent(new PointerEvent('pointerdown',{button:2,bubbles:true,cancelable:true}));
+  openMenu('1000');
+  T.eq('повторный ПКМ по тому же смайлику закрывает меню', menu(), null);
+  openMenu('1000');
+  T.check('следующий ПКМ снова открывает меню', !!menu(), 'открыто');
+  img('1000_streamer').dispatchEvent(new PointerEvent('pointerdown',{button:2,bubbles:true,cancelable:true}));
+  openMenu('1000_streamer');
+  T.eq('ПКМ по другому смайлику переключает меню', menu().querySelector('[data-scope="exact"]').dataset.word, '1000_streamer');
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  openMenu('1000');
   document.dispatchEvent(new Event('scroll'));
   T.eq('прокрутка закрывает меню', menu(), null);
   openMenu('1000');
