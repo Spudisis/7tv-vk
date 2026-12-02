@@ -32,6 +32,14 @@ const VK7TV = (() => {
   // битые записи в списке наборов (правили файл настроек руками) выкидываем
   const cleanSets = (sets) => (Array.isArray(sets) ? sets.filter((s) => s && s.id) : []);
 
+  const cleanIgnoredWords = (words) => [...new Set(
+    (Array.isArray(words) ? words : [])
+      .filter((w) => typeof w === 'string')
+      .map((w) => w.trim())
+      .filter((w) => w && !/\s/u.test(w))
+  )];
+  const isIgnored = (words, name) => words.has(name);
+
   // Полное имя эмоута: у своего — с id эмоута на 7TV, по нему свой эмоут
   // узнаёт чужое расширение; у эмоута набора — с постфиксом набора, чтобы
   // он не спутался с одноимённым из другого набора и с обычным словом.
@@ -55,6 +63,7 @@ const VK7TV = (() => {
     sets: [],
     customEmotes: {},
     favorites: [],
+    ignoredWords: [],
   };
 
   /**
@@ -67,6 +76,7 @@ const VK7TV = (() => {
     const settings = await chrome.storage.sync.get(DEFAULTS);
     const local = await chrome.storage.local.get({ setEmotes: {}, globalEmotes: null });
     settings.sets = cleanSets(settings.sets);
+    settings.ignoredWords = cleanIgnoredWords(settings.ignoredWords);
 
     const groups = [];
     const custom = cleanEmotes(settings.customEmotes);
@@ -153,5 +163,5 @@ const VK7TV = (() => {
     return map;
   }
 
-  return { load, flatten, fullName, displayRatio, normEmote, usable, cleanEmotes, cleanSets };
+  return { load, flatten, fullName, displayRatio, normEmote, usable, cleanEmotes, cleanSets, cleanIgnoredWords, isIgnored };
 })();

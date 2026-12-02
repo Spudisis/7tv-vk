@@ -7,6 +7,7 @@
   <script src="harness.js"></script>
   <script>
     const T = window.VK7TV_TEST;
+    let popupMessageHandler;
     const em = (w, h, extra) => ({
       u: T.png(w, h),
       z: 0,
@@ -40,8 +41,9 @@
       },
       // Обновление наборов «не дотянулось» до одного набора: попап обязан
       // сказать это, а не отчитаться «наборы обновлены».
-      respond: (msg) =>
-        msg.type === 'refresh-sets'
+      respond: (msg) => msg.type === 'update-ignored-words'
+        ? new Promise(resolve => popupMessageHandler(msg, {}, resolve))
+        : msg.type === 'refresh-sets'
           ? {
               sets: 3,
               failed: ['без кэша'],
@@ -54,6 +56,12 @@
   <script src="../default-emotes.js"></script>
   <script src="../emotes.js"></script>
   <script>
+    chrome.runtime.onMessage = {addListener: fn => popupMessageHandler = fn};
+    chrome.runtime.onInstalled = chrome.runtime.onStartup = {addListener: () => {}};
+    window.importScripts = () => {};
+  </script>
+  <script src="../background.js"></script>
+  <script>
     // Разметка попапа стенду не нужна целиком — только то, к чему тянется
     // popup.js. Заводим её до подключения скрипта.
     const IDS = [
@@ -61,12 +69,13 @@
       'setList', 'customList', 'gridNote', 'grid', 'search', 'totalCount', 'setInput',
       'setStatus', 'addSet', 'refreshSets', 'exportSettings', 'importSettings', 'importFile',
       'backupStatus', 'addCustom', 'customName', 'customUrl', 'customStatus', 'version',
+      'ignoredWordInput', 'addIgnoredWord', 'ignoredWordList', 'ignoredWordStatus',
     ];
     for (const id of IDS) {
       const tag = ['enabled', 'useGlobal', 'widgetOn', 'suggestOn', 'autocompleteOn', 'everywhere', 'search',
-        'setInput', 'customName', 'customUrl'].includes(id) ? 'input'
-        : ['setList', 'customList'].includes(id) ? 'ul'
-        : ['addSet', 'refreshSets', 'exportSettings', 'importSettings', 'addCustom'].includes(id) ? 'button'
+        'setInput', 'customName', 'customUrl', 'ignoredWordInput', 'importFile'].includes(id) ? 'input'
+        : ['setList', 'customList', 'ignoredWordList'].includes(id) ? 'ul'
+        : ['addIgnoredWord', 'addSet', 'refreshSets', 'exportSettings', 'importSettings', 'addCustom'].includes(id) ? 'button'
         : 'div';
       const el = document.createElement(tag);
       el.id = id;
@@ -136,6 +145,54 @@
       T.check('неудача обновления названа', st.textContent.includes('без кэша'), JSON.stringify(st.textContent));
       T.check('причина неудачи показана', st.textContent.includes('7tv.io'), JSON.stringify(st.textContent));
       T.check('строка отмечена как ошибка', st.classList.contains('error'), st.className);
+
+      const wordInput = document.getElementById('ignoredWordInput');
+      const addWord = document.getElementById('addIgnoredWord');
+      wordInput.value = ' 1000 ';
+      wordInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',bubbles:true}));
+      await T.waitFor('слово сохранено из настроек', () => document.querySelector('#ignoredWordList li')?.textContent.includes('1000'));
+      T.eq('пробелы обрезаны', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), '1000');
+      T.check('слово и кнопка удаления помещаются в строку',
+        document.querySelector('#ignoredWordList li span').offsetWidth > 0 &&
+        document.querySelector('#ignoredWordList button').offsetWidth < document.querySelector('#ignoredWordList li').offsetWidth,
+        'видны оба элемента');
+      wordInput.value = '1000'; addWord.click();
+      await T.waitFor('повторное добавление завершено', () => !addWord.disabled);
+      T.eq('дублей нет', document.querySelectorAll('#ignoredWordList button').length, 1);
+      wordInput.value = 'two words'; addWord.click();
+      T.check('неверный ввод объяснён', document.getElementById('ignoredWordStatus').classList.contains('error'), 'error');
+      wordInput.value = '  '; addWord.click();
+      T.eq('пустой ввод не сохранён', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.length, 1);
+
+      let exported;
+      const originalURL = URL.createObjectURL;
+      URL.createObjectURL = blob => { exported = blob; return originalURL(blob); };
+      const originalClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function() {};
+      document.getElementById('exportSettings').click();
+      await T.waitFor('резервная копия создана', () => exported);
+      T.eq('стоп-лист в экспорте', (JSON.parse(await exported.text())).ignoredWords.join(','), '1000');
+      URL.createObjectURL = originalURL;
+      HTMLAnchorElement.prototype.click = originalClick;
+      const importBackup = async data => {
+        const input = document.getElementById('importFile');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([JSON.stringify({app:'vk7tv',sets:[],...data})], 'backup.json', {type:'application/json'}));
+        input.files = transfer.files;
+        const status = document.getElementById('backupStatus');
+        status.textContent = '';
+        input.dispatchEvent(new Event('change'));
+        await T.waitFor('импорт завершён', () => status.textContent.includes('7tv.io'));
+      };
+      await importBackup({ignoredWords:['1000','Test']});
+      T.eq('импорт объединяет стоп-лист', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), '1000,Test');
+      await importBackup({});
+      T.eq('старая копия сохраняет стоп-лист', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), '1000,Test');
+      document.querySelector('#ignoredWordList button').click();
+      await T.waitFor('удаление из настроек', () => !document.querySelector('#ignoredWordList').textContent.includes('1000'));
+      T.eq('удаление сохранено', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.join(','), 'Test');
+      await chrome.storage.sync.set({ignoredWords:['another']});
+      T.eq('настройки видят другую вкладку', document.querySelector('#ignoredWordList li span').textContent, 'another');
 
       T.report();
     });

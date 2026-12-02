@@ -51,6 +51,17 @@
     <button class="ghost" id="refreshSets">↻ Обновить наборы</button>
   </section>
 
+  <details id="ignoredWordsSection">
+    <summary>Стоп-лист слов</summary>
+    <p class="hint">Эти слова останутся текстом. Регистр учитывается; код с постфиксом блокируется отдельно. Добавить слово можно и правым кликом по смайлику в сообщении.</p>
+    <div class="row">
+      <input type="text" id="ignoredWordInput" aria-label="Слово для стоп-листа" placeholder="Например, 1000">
+      <button id="addIgnoredWord">Добавить</button>
+    </div>
+    <div class="status" id="ignoredWordStatus" role="status"></div>
+    <ul id="ignoredWordList"></ul>
+  </details>
+
   <details>
     <summary>Резервная копия настроек</summary>
     <div class="status">

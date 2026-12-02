@@ -10,6 +10,7 @@
   let suggestOn = true;
   let everywhere = false; // по умолчанию только в переписке; тогл включает везде
   let emoteMap = new Map(); // имя -> URL картинки
+  let ignoredWords = new Set();
   let testRegex = null; // быстрый префильтр текстовых узлов
   let stateSig = ''; // подпись набора эмоутов и настроек
 
@@ -136,6 +137,7 @@
     suggestOn = settings.suggest;
     everywhere = settings.everywhere;
     emoteMap = VK7TV.flatten(groups);
+    ignoredWords = new Set(settings.ignoredWords);
 
     // Префильтр строим по голым именам: имя с постфиксом содержит голое
     // как подстроку, поэтому такой текст регексп поймает и без него. Голое
@@ -163,6 +165,8 @@
     // короткое, вставляем то, что доедет до собеседника.
     acIndex = new Map();
     for (const [n, v] of emoteMap) {
+      if (VK7TV.isIgnored(ignoredWords, n) ||
+          VK7TV.isIgnored(ignoredWords, v.id ? `${n}_${v.id}` : n)) continue;
       const l = n.toLowerCase();
       const entry = {
         l,
@@ -187,6 +191,7 @@
       suggestOn,
       everywhere,
       settings.useGlobal,
+      JSON.stringify([...ignoredWords].sort()),
       emoteMap.size,
       settings.sets.map((s) => `${s.id}:${s.count}`).join(','),
     ].join('|');
@@ -319,6 +324,103 @@
   for (const type of ['pointerdown', 'mousedown', 'click']) {
     document.addEventListener(type, onPointer, true);
   }
+
+  let wordMenu = null;
+  let wordNotice = null;
+  let wordNoticeTimer = null;
+  let menuFocus = null;
+  function closeWordMenu(restoreFocus = false) {
+    wordMenu?.remove();
+    wordMenu = null;
+    if (restoreFocus && menuFocus?.isConnected) menuFocus.focus({ preventScroll: true });
+    menuFocus = null;
+  }
+  function notifyWord(text) {
+    if (!wordNotice) {
+      wordNotice = document.createElement('div');
+      wordNotice.className = 'vk7tv-word-notice';
+      wordNotice.setAttribute('role', 'status');
+      document.body.appendChild(wordNotice);
+    }
+    wordNotice.textContent = text;
+    wordNotice.hidden = false;
+    clearTimeout(wordNoticeTimer);
+    wordNoticeTimer = setTimeout(() => { wordNotice.hidden = true; }, 4000);
+  }
+  document.addEventListener('contextmenu', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.classList.contains(EMOTE_CLASS) ||
+        closedSpoiler(img)) {
+      closeWordMenu();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    closeWordMenu();
+    menuFocus = document.activeElement;
+    const name = img.alt;
+    const menu = document.createElement('div');
+    menu.className = 'vk7tv-word-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Стоп-лист слов');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('role', 'menuitem');
+    button.textContent = `Не заменять «${name}»`;
+    menu.appendChild(button);
+    wordMenu = menu;
+    document.body.appendChild(menu);
+    const rect = img.getBoundingClientRect();
+    const x = e.clientX || rect.left;
+    const y = e.clientY || rect.bottom;
+    menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+    for (const type of ['pointerdown', 'mousedown', 'click']) {
+      menu.addEventListener(type, (event) => event.stopPropagation());
+    }
+    button.addEventListener('click', () => {
+      button.disabled = true;
+      ask({ type: 'update-ignored-words', action: 'add', word: name }, (resp) => {
+        if (!resp?.ok) {
+          button.disabled = false;
+          notifyWord(resp?.error || 'Не удалось сохранить стоп-лист. Попробуй ещё раз');
+          return;
+        }
+        if (wordMenu === menu) closeWordMenu(true);
+        notifyWord(`«${name}» добавлено в стоп-лист`);
+      });
+    });
+    button.focus({ preventScroll: true });
+  }, true);
+  document.addEventListener('pointerdown', (e) => {
+    if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
+  }, true);
+  document.addEventListener('click', (e) => {
+    if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (!wordMenu) return;
+    if (wordMenu.contains(e.target)) e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeWordMenu(true);
+    } else if ((e.key === 'Enter' || e.key === ' ') && wordMenu.contains(e.target)) {
+      e.preventDefault();
+      wordMenu.querySelector('button').click();
+    } else if (e.key === 'Tab') closeWordMenu();
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      wordMenu.querySelector('button').focus();
+    }
+  }, true);
+  document.addEventListener('keyup', (e) => {
+    if (wordMenu?.contains(e.target)) e.stopPropagation();
+  }, true);
+  document.addEventListener('scroll', () => closeWordMenu(), true);
+  window.addEventListener('resize', () => closeWordMenu());
+  window.addEventListener('blur', () => closeWordMenu());
 
   // Чип сразу за незнакомым словом: превью эмоута и кнопка «поставить
   // набор». Клик подключает набор — дальше storage.onChanged перерисует
@@ -856,7 +958,7 @@
     const parent = node.parentElement;
     if (!parent) return null;
     if (parent.isContentEditable) return null;
-    if (parent.closest('script,style,textarea,input,title,svg,noscript,template,.vk7tv-ac,.vk7tv-picker,.vk7tv-preview,.vk7tv-widget,.vk7tv-text')) return null;
+    if (parent.closest('script,style,textarea,input,title,svg,noscript,template,.vk7tv-ac,.vk7tv-picker,.vk7tv-preview,.vk7tv-widget,.vk7tv-text,.vk7tv-word-menu,.vk7tv-word-notice')) return null;
     // подпись ВК, а не текст сообщения — не трогаем ни её саму, ни скобки вокруг
     const text = node.nodeValue || '';
     if (SERVICE_TEXT.test(text.trim())) return null;
@@ -897,7 +999,12 @@
         i++;
       }
       const end = i;
-      const em = emoteMap.get(text.slice(start, end));
+      const word = text.slice(start, end);
+      if (VK7TV.isIgnored(ignoredWords, word)) {
+        lastStack = null;
+        continue;
+      }
+      const em = emoteMap.get(word);
 
       if (em) {
         if (em.z && lastStack) {
@@ -922,8 +1029,6 @@
         lastStack = null;
         continue;
       }
-      const word = text.slice(start, end);
-
       // чужой свой эмоут: имя и id — прямо в слове, картинку собираем из id
       const byId = EMOTE_ID_RE.exec(word);
       if (byId) {
@@ -1178,7 +1283,7 @@
   // вкладки) — из-за них страницу перебирать незачем.
   const RENDER_KEYS = new Set([
     'enabled', 'useGlobal', 'suggest', 'everywhere', 'autocomplete',
-    'sets', 'customEmotes', 'setEmotes', 'globalEmotes',
+    'sets', 'customEmotes', 'setEmotes', 'globalEmotes', 'ignoredWords',
   ]);
 
   chrome.storage.onChanged.addListener((changes) => {

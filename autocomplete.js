@@ -191,6 +191,7 @@
 
   // capture: true — чтобы отработать раньше обработчиков ВК
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && changes.ignoredWords) hide();
     if (area === 'sync' && changes.autocomplete?.newValue === false) hide();
   });
   document.addEventListener('input', onInput, true);

@@ -86,6 +86,7 @@ async function render() {
   $('#suggestOn').checked = sync.suggest;
   $('#autocompleteOn').checked = sync.autocomplete;
   $('#everywhere').checked = sync.everywhere;
+  renderIgnoredWords(sync.ignoredWords);
   $('#globalCount').textContent = `(${Object.keys(DEFAULT_EMOTES).length})`;
 
   const setList = $('#setList');
@@ -542,11 +543,71 @@ $('#refreshSets').addEventListener('click', async () => {
   render();
 });
 
-// --- резервная копия настроек ---
-// Браузер стирает хранилище расширения при удалении, поэтому наборы
-// и свои эмоуты можно выгрузить в файл и вернуть после переустановки.
-// Эмоуты наборов в файл не кладём — они качаются из API по id набора.
+// --- стоп-лист слов ---
+function renderIgnoredWords(words) {
+  const list = $('#ignoredWordList');
+  list.replaceChildren();
+  if (!words.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.textContent = 'Стоп-лист пуст';
+    list.appendChild(empty);
+  }
+  for (const word of words) {
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = word;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'ghost';
+    remove.textContent = 'Удалить';
+    remove.setAttribute('aria-label', `Удалить «${word}» из стоп-листа`);
+    remove.addEventListener('click', () => saveIgnoredWord('remove', word, remove));
+    li.append(label, remove);
+    list.appendChild(li);
+  }
+}
 
+async function saveIgnoredWord(action, word, button) {
+  const status = $('#ignoredWordStatus');
+  status.classList.remove('error');
+  if (!word.trim() || /\s/u.test(word.trim())) {
+    status.classList.add('error');
+    status.textContent = 'Введи одно слово без пробелов';
+    return;
+  }
+  button.disabled = true;
+  try {
+    const resp = await sendMessage({ type: 'update-ignored-words', action, word });
+    if (!resp?.ok) throw new Error(resp?.error || 'Не удалось сохранить стоп-лист');
+    renderIgnoredWords(resp.ignoredWords);
+    status.textContent = action === 'add' ? 'Слово в стоп-листе' : 'Замена слова снова разрешена';
+    if (action === 'add') $('#ignoredWordInput').value = '';
+  } catch (e) {
+    status.classList.add('error');
+    status.textContent = e.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+$('#addIgnoredWord').addEventListener('click', () =>
+  saveIgnoredWord('add', $('#ignoredWordInput').value, $('#addIgnoredWord')));
+$('#ignoredWordInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !$('#addIgnoredWord').disabled) {
+    e.preventDefault();
+    $('#addIgnoredWord').click();
+  }
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && changes.ignoredWords) {
+    renderIgnoredWords(VK7TV.cleanIgnoredWords(changes.ignoredWords.newValue));
+  }
+});
+
+// --- резервная копия настроек ---
+// Браузер стирает хранилище расширения при удалении, поэтому настройки
+// можно выгрузить в файл и вернуть после переустановки.
+// Эмоуты наборов в файл не кладём — они качаются из API по id набора.
 const BACKUP_DEFAULTS = {
   enabled: true,
   useGlobal: true,
@@ -557,6 +618,7 @@ const BACKUP_DEFAULTS = {
   sets: [],
   customEmotes: {},
   favorites: [],
+  ignoredWords: [],
 };
 
 $('#exportSettings').addEventListener('click', async () => {
@@ -573,7 +635,7 @@ $('#exportSettings').addEventListener('click', async () => {
   $('#backupStatus').classList.remove('error');
   $('#backupStatus').textContent =
     `Сохранено: наборов ${sync.sets.length}, своих эмоутов ${Object.keys(sync.customEmotes).length}` +
-    `, избранных ${sync.favorites.length}`;
+    `, избранных ${sync.favorites.length}, слов в стоп-листе ${VK7TV.cleanIgnoredWords(sync.ignoredWords).length}`;
 });
 
 $('#importSettings').addEventListener('click', () => $('#importFile').click());
@@ -598,6 +660,10 @@ $('#importFile').addEventListener('change', async (e) => {
     const sets = data.sets.filter((s) => s && s.id);
     const merged = cur.sets.filter((s) => !sets.some((x) => x.id === s.id)).concat(sets);
     const favorites = Array.isArray(data.favorites) ? data.favorites : [];
+    if ('ignoredWords' in data) {
+      const resp = await sendMessage({ type: 'update-ignored-words', action: 'merge', words: data.ignoredWords });
+      if (!resp?.ok) throw new Error(resp?.error || 'Не удалось восстановить стоп-лист');
+    }
     await chrome.storage.sync.set({
       enabled: data.enabled !== false,
       useGlobal: data.useGlobal !== false,

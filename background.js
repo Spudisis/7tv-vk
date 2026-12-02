@@ -4,6 +4,8 @@
 //  2) скачивать картинки, которые страница не смогла загрузить сама
 //     (если CSP ВК зарежет сторонний CDN), и отдавать их как data:-URL.
 
+importScripts('emotes.js');
+
 const SET_API = 'https://7tv.io/v3/emote-sets/';
 // ID наборов 7TV — это ULID: 26 символов Crockford base32
 const ULID_RE = /[0-9A-HJKMNP-TV-Z]{26}/i;
@@ -401,8 +403,41 @@ async function fetchAsDataUrl(url) {
   return p;
 }
 
+// Одна очередь для всех окон, включая импорт резервной копии.
+let ignoredWordsQueue = Promise.resolve();
+function updateIgnoredWords(msg) {
+  const task = ignoredWordsQueue.then(async () => {
+    const { ignoredWords } = await chrome.storage.sync.get({ ignoredWords: [] });
+    let next = VK7TV.cleanIgnoredWords(ignoredWords);
+    if (msg.action === 'merge') {
+      next = VK7TV.cleanIgnoredWords([...next, ...VK7TV.cleanIgnoredWords(msg.words)]);
+    } else {
+      const word = typeof msg.word === 'string' ? msg.word.trim() : '';
+      if (!word || /\s/u.test(word)) throw new Error('Введи одно слово без пробелов');
+      if (msg.action === 'add') next = VK7TV.cleanIgnoredWords([...next, word]);
+      else if (msg.action === 'remove') next = next.filter((w) => w !== word);
+      else throw new Error('Неизвестное действие стоп-листа');
+    }
+    try {
+      await chrome.storage.sync.set({ ignoredWords: next });
+    } catch (e) {
+      if (/QUOTA_BYTES|quota exceeded/i.test(String(e?.message || e))) {
+        throw new Error('Стоп-лист не поместился в хранилище браузера — удали часть слов');
+      }
+      throw e;
+    }
+    return { ok: true, ignoredWords: next };
+  });
+  ignoredWordsQueue = task.catch(() => {});
+  return task;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const reply = (p) => p.then(sendResponse).catch((e) => sendResponse({ error: humanError(e) }));
+  if (msg.type === 'update-ignored-words') {
+    reply(updateIgnoredWords(msg));
+    return true;
+  }
   if (msg.type === 'add-set') {
     reply(addSet(msg.input));
     return true;

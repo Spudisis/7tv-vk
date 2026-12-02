@@ -186,6 +186,7 @@
   // чат и попап, и расходиться им нельзя.
   async function loadGroups() {
     const { settings, groups: loaded, missing } = await VK7TV.load();
+    pickerIgnoredWords = new Set(settings.ignoredWords);
     groups = loaded;
     missingSets = missing;
     // избранное хранит только имена — сам эмоут берём из этого индекса,
@@ -204,6 +205,7 @@
   // Вставляем всегда полное имя: у эмоута набора это постфикс набора,
   // у своего — id эмоута на 7TV, по которому его узнаёт чужое расширение.
   const fullName = VK7TV.fullName;
+  let pickerIgnoredWords = new Set();
 
   function setFavorites(list) {
     favorites = Array.isArray(list) ? list : [];
@@ -994,7 +996,12 @@
     if (em.r) img.style.aspectRatio = String(VK7TV.displayRatio(em));
     else img.style.minWidth = CELL_PX + 'px';
     img.alt = name;
-    img.title = name;
+    img.title = VK7TV.isIgnored(pickerIgnoredWords, name)
+      ? `${name} — В стоп-листе — вставится текст` : name;
+    if (VK7TV.isIgnored(pickerIgnoredWords, name)) {
+      cell.dataset.ignored = 'true';
+      cell.setAttribute('aria-label', img.title);
+    }
     img.loading = 'lazy';
     img.decoding = 'async';
     img.draggable = false;

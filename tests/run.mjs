@@ -43,7 +43,7 @@ try {
     });
   });
   ws = new WebSocket(endpoint);
-  await new Promise((r, reject) => { ws.onopen = r; ws.onerror = reject; });
+  await new Promise((r, reject) => { ws.onopen = r; ws.onerror = e => reject(e.error || new Error(e.message || 'DevTools WebSocket connection failed')); });
   let seq = 0;
   const pending = new Map();
   ws.onmessage = async ({ data }) => {

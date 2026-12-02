@@ -1,0 +1,139 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>VK7TV — стоп-лист</title>
+<link rel="stylesheet" href="../content.css">
+<link rel="stylesheet" href="../picker.css">
+<body>
+<div class="im-mess-stack"><div class="MessageText" id="message">1000 1000_streamer Test test 10000</div></div>
+<div class="im-mess-stack"><div class="MessageText" id="remote">blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV blocked_streamer</div></div>
+<div contenteditable="true" id="editor"></div>
+<script src="harness.js"></script>
+<script>
+const T = VK7TV_TEST;
+let messageHandler;
+let failSave = false;
+const requests = [];
+T.install({
+  sync: { useGlobal: false, everywhere: true, sets: [{id:'s', slug:'streamer'}], widget: true },
+  local: { setEmotes: { s: {
+    '1000': {u:T.png(32,32)}, Test:{u:T.png(32,32)}, test:{u:T.png(32,32)}
+  } } },
+  respond: (msg) => {
+    requests.push(msg);
+    if (msg.type === 'update-ignored-words') return new Promise(resolve => messageHandler(msg, {}, resolve));
+    if (msg.type === 'fetch-emote') return {dataUrl:T.pngB64(32,32)};
+    return {};
+  }
+});
+chrome.runtime.onMessage = {addListener: fn => messageHandler = fn};
+chrome.runtime.onInstalled = chrome.runtime.onStartup = {addListener: () => {}};
+window.importScripts = () => {}; // emotes.js подключён ниже как обычный script
+const realSet = chrome.storage.sync.set;
+chrome.storage.sync.set = (value) => failSave && value.ignoredWords
+  ? Promise.reject(new Error(typeof failSave === 'string' ? failSave : 'Ошибка сохранения')) : realSet(value);
+const update = (action, word, words) => new Promise(resolve =>
+  chrome.runtime.sendMessage({type:'update-ignored-words', action, word, words}, resolve));
+</script>
+<script src="../emotes.js"></script>
+<script src="../background.js"></script>
+<script src="../content.js"></script>
+<script src="../autocomplete.js"></script>
+<script src="../picker.js"></script>
+<script>
+const imgs = () => [...document.querySelectorAll('#message img.vk7tv-emote')].map(i=>i.alt);
+const img = name => [...document.querySelectorAll('#message img.vk7tv-emote')].find(i=>i.alt===name);
+const menu = () => document.querySelector('.vk7tv-word-menu');
+const openMenu = name => img(name).dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,clientX:innerWidth-1,clientY:innerHeight-1}));
+T.run(async () => {
+  await T.waitFor('исходные замены', () => imgs().length === 4);
+  T.eq('нормализация битого списка', VK7TV.cleanIgnoredWords(null).length, 0);
+  T.eq('нормализация и регистр', JSON.stringify(VK7TV.cleanIgnoredWords([' 1000 ', '', null, 'a b', '1000', 'Test', 'test'])), '["1000","Test","test"]');
+  openMenu('1000');
+  T.eq('действие содержит исходное слово', menu().textContent, 'Не заменять «1000»');
+  T.eq('кнопка получает фокус', document.activeElement, menu().querySelector('button'));
+  const bounds = menu().getBoundingClientRect();
+  T.check('меню в пределах окна', bounds.right <= innerWidth && bounds.bottom <= innerHeight, bounds.toJSON());
+  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  T.eq('Escape закрывает меню', menu(), null);
+  openMenu('1000');
+  document.dispatchEvent(new Event('scroll'));
+  T.eq('прокрутка закрывает меню', menu(), null);
+  openMenu('1000');
+  document.body.click();
+  T.eq('клик снаружи закрывает меню', menu(), null);
+  openMenu('1000');
+  failSave = true;
+  menu().querySelector('button').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  await T.waitFor('ошибка видна', () => document.querySelector('.vk7tv-word-notice')?.textContent.includes('Ошибка'));
+  T.check('ошибка не блокирует слово', imgs().includes('1000'), imgs());
+  failSave = false;
+  menu().querySelector('button').click();
+  await T.waitFor('слово восстановлено', () => !imgs().includes('1000'));
+  T.check('код с постфиксом работает', imgs().includes('1000_streamer'), imgs());
+  T.check('исходный текст сохранён', document.querySelector('#message').textContent.includes('1000 '), document.querySelector('#message').textContent);
+  T.check('более длинное слово осталось текстом', document.querySelector('#message').textContent.endsWith('10000'), document.querySelector('#message').textContent);
+  const indexNames = () => [...window.__vk7tv.acIndex.values()].flat().map(x=>x.n);
+  T.check('код убран из автозаполнения', !indexNames().includes('1000'), indexNames());
+  T.check('полный код остался в индексе', indexNames().includes('1000_streamer'), indexNames());
+  await update('add','Test');
+  await T.waitFor('блокировка учитывает регистр', () => !imgs().includes('Test'));
+  T.check('другой регистр работает', imgs().includes('test'), imgs());
+  await update('remove','1000');
+  await T.waitFor('удаление возвращает замену', () => imgs().includes('1000'));
+  // Одинаковая длина списка не должна скрывать смену блокируемого слова.
+  await chrome.storage.sync.set({ignoredWords:['test']});
+  await T.waitFor('изменение из другой вкладки', () => imgs().includes('Test') && !imgs().includes('test'));
+  const added = document.createElement('div');
+  added.className = 'MessageText'; added.textContent = 'test Test 1000';
+  document.querySelector('.im-mess-stack').appendChild(added);
+  await T.waitFor('новые сообщения', () => added.querySelectorAll('img.vk7tv-emote').length === 2);
+  T.check('заблокированный текст нового сообщения', added.textContent.startsWith('test '), added.textContent);
+  await Promise.all([update('add','one'),update('add','two'),update('add','one')]);
+  let saved = (await chrome.storage.sync.get('ignoredWords')).ignoredWords;
+  T.eq('конкурентные добавления без потерь и дублей', saved.join(','), 'test,one,two');
+  const invalid = await update('add','two words');
+  T.check('неверный ввод отклонён', !!invalid.error, invalid.error);
+  failSave = true;
+  await update('add','failed');
+  failSave = 'QUOTA_BYTES_PER_ITEM quota exceeded';
+  const quota = await update('add','tooLarge');
+  T.check('ошибка размера объясняет стоп-лист', quota.error.includes('удали часть слов'), quota.error);
+  failSave = false;
+  await update('add','afterFailure');
+  T.check('очередь работает после ошибки', (await chrome.storage.sync.get('ignoredWords')).ignoredWords.includes('afterFailure'), 'saved');
+  await update('merge',null,['one','merged',null,' bad word ']);
+  saved = (await chrome.storage.sync.get('ignoredWords')).ignoredWords;
+  T.eq('импорт объединяет без дублей', saved.join(','), 'test,one,two,afterFailure,merged');
+  await update('merge',null,['blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV','blocked_streamer','1000_streamer']);
+  await T.waitFor('блокировка неизвестного кода', () => !document.querySelector('#remote img'));
+  const before = requests.length;
+  const unknown = document.createElement('div'); unknown.className='MessageText';
+  unknown.textContent='blocked_01ARZ3NDEKTSV4RRFFQ69G5FAV blocked_streamer';
+  document.querySelector('.im-mess-stack').appendChild(unknown);
+  await new Promise(r=>setTimeout(r,150));
+  T.eq('заблокированные слова не запрашивают API', requests.slice(before).filter(x=>['probe-set','emote-info'].includes(x.type)).length, 0);
+  document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyE',ctrlKey:true,shiftKey:true,bubbles:true}));
+  await T.waitFor('пикер показывает пометку', () => document.querySelector('[data-name="1000_streamer"][data-ignored]'));
+  const cell = document.querySelector('[data-name="1000_streamer"][data-ignored]');
+  T.check('понятная подсказка', cell.querySelector('img').title.includes('вставится текст'), cell.querySelector('img').title);
+  document.querySelector('#editor').focus();
+  cell.click();
+  await T.waitFor('пикер вставляет заблокированный код', () => document.querySelector('#editor').textContent.includes('1000_streamer'));
+  const spoiler = document.createElement('div'); spoiler.className = 'MessageText';
+  spoiler.textContent = '[spoiler]1000[/spoiler]';
+  document.querySelector('.im-mess-stack').appendChild(spoiler);
+  await T.waitFor('смайлик в спойлере', () => spoiler.querySelector('img.vk7tv-emote'));
+  const hiddenImg = spoiler.querySelector('img.vk7tv-emote');
+  const context = new MouseEvent('contextmenu',{bubbles:true,cancelable:true});
+  hiddenImg.dispatchEvent(context);
+  T.eq('закрытый спойлер не открывает меню', menu(), null);
+  T.eq('закрытый спойлер сохраняет контекстное меню браузера', context.defaultPrevented, false);
+  hiddenImg.click();
+  T.check('левый клик раскрывает спойлер', !!hiddenImg.closest('.vk7tv-open'), hiddenImg.parentElement.className);
+  let revealed;
+  document.addEventListener('vk7tv-reveal-emote', e => revealed = e.detail);
+  hiddenImg.click();
+  T.eq('левый клик по смайлику сохраняет действие пикера', revealed?.name, '1000');
+});
+</script>
+</body>
