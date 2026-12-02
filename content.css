@@ -33,10 +33,11 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.vk7tv-word-menu button:hover, .vk7tv-word-menu button:focus-visible {
+.vk7tv-word-menu button:not(:disabled):hover, .vk7tv-word-menu button:focus-visible {
   background: #2c2e36;
 }
-.vk7tv-word-menu button:disabled { opacity: .6; cursor: wait; }
+.vk7tv-word-menu button:disabled { opacity: .6; cursor: default; }
+.vk7tv-word-menu[data-busy="true"] button:disabled { cursor: wait; }
 .vk7tv-word-notice { bottom: 16px; left: 16px; padding: 10px 14px; }
 .vk7tv-word-notice[hidden] { display: none; }
 

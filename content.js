@@ -140,6 +140,7 @@
     emoteMap = VK7TV.flatten(groups);
     ignoredWords = new Set(settings.ignoredWords);
     ignoredEmoteNames = new Set(settings.ignoredEmoteNames);
+    if (wordMenu) refreshWordMenu(wordMenu);
 
     // Префильтр строим по голым именам: имя с постфиксом содержит голое
     // как подстроку, поэтому такой текст регексп поймает и без него. Голое
@@ -332,6 +333,27 @@
   let wordNotice = null;
   let wordNoticeTimer = null;
   let menuFocus = null;
+  function refreshWordMenu(menu) {
+    for (const button of menu.querySelectorAll('button')) {
+      const { scope, word } = button.dataset;
+      const family = scope === 'name';
+      const already = VK7TV.isIgnored(family ? new Set() : ignoredWords, word, ignoredEmoteNames);
+      const label = `${word}${family ? ' и все постфиксы' : ''}`;
+      button.textContent = already
+        ? `${family ? 'Уже игнорируются' : 'Уже игнорируется'} ${label}`
+        : `Игнорировать ${label}`;
+      button.dataset.ignored = String(already);
+      button.disabled = already || menu.dataset.busy === 'true';
+      button.title = family && ignoredWords.has(word) && !already
+        ? `«${word}» уже игнорируется. Это действие также заблокирует все постфиксы`
+        : family ? 'Само имя и все коды с постфиксами' : 'Только этот точный код';
+    }
+    if (menu.isConnected) {
+      const rect = menu.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - rect.width - 4)) + 'px';
+      menu.style.top = Math.max(4, Math.min(rect.top, innerHeight - rect.height - 4)) + 'px';
+    }
+  }
   function closeWordMenu(restoreFocus = false) {
     wordMenu?.remove();
     wordMenu = null;
@@ -374,13 +396,14 @@
       button.type = 'button';
       button.setAttribute('role', 'menuitem');
       button.dataset.scope = scope;
-      button.textContent = `Игнорировать ${word}${scope === 'name' && bare === name ? ' и все постфиксы' : ''}`;
-      button.title = scope === 'name' ? 'Само имя и все коды с постфиксами' : 'Только этот точный код';
+      button.dataset.word = word;
       button.addEventListener('click', () => {
-        for (const item of menu.querySelectorAll('button')) item.disabled = true;
+        menu.dataset.busy = 'true';
+        refreshWordMenu(menu);
         ask({ type: 'update-ignored-words', action: 'add', word, scope }, (resp) => {
           if (!resp?.ok) {
-            for (const item of menu.querySelectorAll('button')) item.disabled = false;
+            delete menu.dataset.busy;
+            refreshWordMenu(menu);
             notifyWord(resp?.error || 'Не удалось сохранить стоп-лист. Попробуй ещё раз');
             return;
           }
@@ -390,6 +413,8 @@
       });
       menu.appendChild(button);
     }
+    refreshWordMenu(menu);
+    menu.tabIndex = -1;
     wordMenu = menu;
     document.body.appendChild(menu);
     const rect = img.getBoundingClientRect();
@@ -400,7 +425,7 @@
     for (const type of ['pointerdown', 'mousedown', 'click']) {
       menu.addEventListener(type, (event) => event.stopPropagation());
     }
-    menu.querySelector('button').focus({ preventScroll: true });
+    (menu.querySelector('button:not(:disabled)') || menu).focus({ preventScroll: true });
   }, true);
   document.addEventListener('pointerdown', (e) => {
     if (wordMenu && !wordMenu.contains(e.target)) closeWordMenu();
@@ -422,7 +447,8 @@
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
-      const buttons = [...wordMenu.querySelectorAll('button')];
+      const buttons = [...wordMenu.querySelectorAll('button:not(:disabled)')];
+      if (!buttons.length) return;
       const current = buttons.indexOf(document.activeElement);
       const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1
         : (current + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
